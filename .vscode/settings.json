@@ -1,0 +1,184 @@
+{
+  "workbench.colorTheme": "Dark Modern",
+  "workbench.preferredDarkColorTheme": "Dark Modern",
+  "editor.fontFamily": "Cascadia Code, Fira Code, JetBrains Mono, Consolas, 'Courier New', monospace",
+  "editor.fontLigatures": true,
+  "editor.fontSize": 14,
+  "editor.lineHeight": 22,
+  "editor.cursorBlinking": "smooth",
+  "editor.cursorSmoothCaretAnimation": "on",
+  "editor.smoothScrolling": true,
+  "editor.minimap.enabled": true,
+  "editor.minimap.renderCharacters": false,
+  "editor.guides.bracketPairs": true,
+  "editor.bracketPairColorization.enabled": true,
+  "editor.renderLineHighlight": "all",
+  "editor.wordWrap": "on",
+  "window.titleBarStyle": "custom",
+  "window.commandCenter": true,
+  "workbench.sideBar.location": "left",
+  "workbench.activityBar.location": "default",
+  "workbench.tree.indent": 16,
+  "terminal.integrated.fontFamily": "Cascadia Code, Fira Code, JetBrains Mono, Consolas, monospace",
+  "terminal.integrated.fontSize": 13,
+  "terminal.integrated.cursorBlinking": true,
+  "workbench.colorCustomizations": {
+    "editor.background": "#050505",
+    "editor.foreground": "#E6EDF3",
+    "editorLineNumber.foreground": "#3A3F45",
+    "editorLineNumber.activeForeground": "#A9B4C0",
+    "editorCursor.foreground": "#8BD3FF",
+    "editor.selectionBackground": "#1F2937",
+    "editor.selectionHighlightBackground": "#171C22",
+    "editor.findMatchBackground": "#334155",
+    "editor.findMatchHighlightBackground": "#1E293B",
+    "editor.lineHighlightBackground": "#0D0D0D",
+    "editor.wordHighlightBackground": "#171717",
+    "editor.wordHighlightStrongBackground": "#262626",
+    "editorIndentGuide.background1": "#1F1F1F",
+    "editorIndentGuide.activeBackground1": "#6B7280",
+
+    "sideBar.background": "#070707",
+    "sideBar.foreground": "#C9D1D9",
+    "sideBarTitle.foreground": "#F0F6FC",
+    "sideBarSectionHeader.background": "#0D0D0D",
+    "sideBarSectionHeader.foreground": "#D8DEE9",
+
+    "activityBar.background": "#030303",
+    "activityBar.foreground": "#D8DEE9",
+    "activityBar.inactiveForeground": "#666D76",
+    "activityBarBadge.background": "#64748B",
+    "activityBarBadge.foreground": "#FFFFFF",
+
+    "titleBar.activeBackground": "#030303",
+    "titleBar.activeForeground": "#F0F6FC",
+    "titleBar.inactiveBackground": "#030303",
+    "titleBar.inactiveForeground": "#6B7280",
+
+    "statusBar.background": "#050505",
+    "statusBar.foreground": "#D8DEE9",
+    "statusBar.debuggingBackground": "#111827",
+    "statusBar.noFolderBackground": "#080808",
+
+    "panel.background": "#050505",
+    "panel.border": "#1A1A1A",
+    "panelTitle.activeForeground": "#D8DEE9",
+    "panelTitle.inactiveForeground": "#6B7280",
+
+    "terminal.background": "#030303",
+    "terminal.foreground": "#E6EDF3",
+    "terminalCursor.foreground": "#8BD3FF",
+    "terminal.ansiBlack": "#000000",
+    "terminal.ansiBlue": "#60A5FA",
+    "terminal.ansiCyan": "#67E8F9",
+    "terminal.ansiGreen": "#86EFAC",
+    "terminal.ansiMagenta": "#C084FC",
+    "terminal.ansiRed": "#F87171",
+    "terminal.ansiWhite": "#E5E7EB",
+    "terminal.ansiYellow": "#FDE68A",
+    "terminal.ansiBrightBlack": "#4B5563",
+    "terminal.ansiBrightBlue": "#93C5FD",
+    "terminal.ansiBrightCyan": "#A5F3FC",
+    "terminal.ansiBrightGreen": "#BBF7D0",
+    "terminal.ansiBrightMagenta": "#DDD6FE",
+    "terminal.ansiBrightRed": "#FCA5A5",
+    "terminal.ansiBrightWhite": "#FFFFFF",
+    "terminal.ansiBrightYellow": "#FEF3C7",
+
+    "tab.activeBackground": "#050505",
+    "tab.activeForeground": "#F0F6FC",
+    "tab.inactiveBackground": "#030303",
+    "tab.inactiveForeground": "#6B7280",
+    "tab.border": "#030303",
+    "tab.activeBorderTop": "#6B7280",
+
+    "editorGroupHeader.tabsBackground": "#030303",
+    "editorGroup.border": "#141414",
+
+    "input.background": "#0D0D0D",
+    "input.foreground": "#E6EDF3",
+    "input.border": "#262626",
+    "input.placeholderForeground": "#6B7280",
+
+    "dropdown.background": "#0D0D0D",
+    "dropdown.foreground": "#E6EDF3",
+    "dropdown.border": "#262626",
+
+    "button.background": "#1F2937",
+    "button.foreground": "#F9FAFB",
+    "button.hoverBackground": "#374151",
+
+    "list.activeSelectionBackground": "#1F2937",
+    "list.activeSelectionForeground": "#F9FAFB",
+    "list.inactiveSelectionBackground": "#171717",
+    "list.hoverBackground": "#111111",
+    "list.focusHighlightForeground": "#D8DEE9",
+
+    "badge.background": "#374151",
+    "badge.foreground": "#FFFFFF",
+
+    "scrollbarSlider.background": "#26262680",
+    "scrollbarSlider.hoverBackground": "#40404090",
+    "scrollbarSlider.activeBackground": "#525252A0"
+  },
+  "editor.tokenColorCustomizations": {
+    "comments": "#6B7280",
+    "strings": "#A7F3D0",
+    "keywords": "#93C5FD",
+    "functions": "#E5E7EB",
+    "variables": "#D1D5DB",
+    "numbers": "#FDE68A",
+    "types": "#C4B5FD",
+    "textMateRules": [
+      {
+        "scope": ["keyword.control", "storage.type", "storage.modifier"],
+        "settings": {
+          "foreground": "#93C5FD",
+          "fontStyle": "bold"
+        }
+      },
+      {
+        "scope": ["entity.name.function", "support.function"],
+        "settings": {
+          "foreground": "#E5E7EB"
+        }
+      },
+      {
+        "scope": ["entity.name.type", "support.type", "support.class"],
+        "settings": {
+          "foreground": "#C4B5FD"
+        }
+      },
+      {
+        "scope": ["string", "string.quoted"],
+        "settings": {
+          "foreground": "#A7F3D0"
+        }
+      },
+      {
+        "scope": ["constant.numeric", "constant.language"],
+        "settings": {
+          "foreground": "#FDE68A"
+        }
+      },
+      {
+        "scope": ["comment", "punctuation.definition.comment"],
+        "settings": {
+          "foreground": "#6B7280",
+          "fontStyle": "italic"
+        }
+      },
+      {
+        "scope": ["invalid", "invalid.illegal"],
+        "settings": {
+          "foreground": "#FFFFFF",
+          "background": "#BE123C"
+        }
+      }
+    ]
+  },
+  "files.autoSave": "afterDelay",
+  "files.autoSaveDelay": 1000,
+  "explorer.confirmDelete": false,
+  "explorer.confirmDragAndDrop": false
+}
