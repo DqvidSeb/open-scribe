@@ -188,3 +188,13 @@ ANALYSIS_TOOLS: list[dict] = [
         },
     },
 ]
+
+
+# Tools exposed during a focused per-group evaluation. The orchestrator
+# controls progress and finalization, so the group agent only needs to read
+# sections, mark its criteria, and propose changes.
+_GROUP_TOOL_NAMES = frozenset({"get_article_section", "mark_criterion", "propose_change"})
+
+GROUP_TOOLS: list[dict] = [
+    t for t in ANALYSIS_TOOLS if t["function"]["name"] in _GROUP_TOOL_NAMES
+]

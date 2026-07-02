@@ -13,6 +13,28 @@ User uploads article
   → User gets an improved version of the article
 ```
 
+### Modular analysis (handles long articles)
+
+The 15 academic criteria are not evaluated in one giant conversation. They are
+split into section-scoped **groups** (`app/agent/groups.py`), and each group runs
+its own short, isolated tool-calling loop fed only with the relevant section(s)
+of the article — pulled on demand by a lightweight Markdown indexer
+(`app/agent/article_index.py`).
+
+```
+Article (Markdown)
+  → split into sections by heading
+  → for each criteria group (abstract, introduction, methodology, …):
+       run a focused mini-analysis with ONLY its relevant section(s)
+       persist each criterion immediately (resumable)
+  → retry pass for any criteria a failed group left pending
+  → deterministic weighted score + one final summary call
+```
+
+This keeps every AI call small and bounded, so a 30+ page article is evaluated
+in full without truncating content or exceeding the model's context window. A
+single failing group degrades gracefully instead of aborting the whole run.
+
 ## Stack
 
 | Layer | Technology |

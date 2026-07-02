@@ -1,9 +1,22 @@
 """
-The agentic analysis loop.
+The modular agentic analysis orchestrator.
 
-Runs the AI in a tool-calling loop until all 15 criteria are evaluated
-and complete_analysis() is called. Every tool call persists state to DB
-immediately, so the loop is fully resumable after a crash.
+Instead of one giant conversation that holds the whole article and the history
+of all 15 criteria, the analysis is split into section-scoped GROUPS. Each group
+runs its own short, isolated tool-calling loop fed only with the relevant
+section(s) of the article. This keeps per-call token usage bounded and lets the
+system handle long (30+ page) articles without truncating content or blowing the
+context window.
+
+Flow:
+1. For each group, build a focused prompt + the relevant section(s) and run a
+   short loop until the group's criteria are all marked.
+2. A single retry pass picks up any criteria left pending by a failed group.
+3. The weighted score is computed deterministically and a final summary is
+   generated from the per-criterion findings in one cheap call.
+
+Every criterion is persisted immediately by the ToolExecutor, so the run is
+fully resumable and a single failing group degrades gracefully.
 """
 from __future__ import annotations
 
@@ -11,33 +24,34 @@ import json
 import logging
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.prompts import build_system_prompt
+from app.agent.article_index import build_outline, gather_sections
+from app.agent.groups import ANALYSIS_GROUPS, AnalysisGroup
+from app.agent.prompts import build_group_system_prompt, build_summary_system_prompt
 from app.agent.tool_executor import ToolExecutor
-from app.agent.tools import ANALYSIS_TOOLS
+from app.agent.tools import GROUP_TOOLS
+from app.core.academic_criteria import CRITERIA_BY_NUMBER
 from app.models.analysis_job import AnalysisJob
+from app.models.criterion_check import CriterionCheck
 from app.utils.ai_providers.base import AIResponse, BaseAIProvider
 
 logger = logging.getLogger(__name__)
 
 # Safety limits
-MAX_ITERATIONS = 80      # max AI turns (tool call + response) before aborting
-MAX_TOTAL_TOKENS = 400_000  # abort if cumulative token use exceeds this
+MAX_GROUP_ITERATIONS = 12       # max AI turns within a single group loop
+MAX_TOTAL_TOKENS = 400_000      # cumulative safety cap across the whole run
+ALL_CRITERIA = frozenset(range(1, 16))
+
+# Context sizing (characters)
+_GROUP_SECTION_CHARS = 24_000       # cap per matched section
+_GROUP_TOTAL_CHARS = 40_000         # cap per group's combined context
+_OUTLINE_TOTAL_CHARS = 14_000       # cap for transversal/fallback outline
 
 
 class AgentLoop:
-    """
-    Drives the agentic analysis conversation.
-
-    The loop:
-    1. Builds the initial message (system prompt + article)
-    2. Calls the AI
-    3. Executes tool calls via ToolExecutor
-    4. Appends tool results to conversation history
-    5. Calls the AI again
-    6. Repeats until complete_analysis() is called or limits are hit
-    """
+    """Drives the modular, group-by-group analysis."""
 
     def __init__(
         self,
@@ -51,146 +65,231 @@ class AgentLoop:
         self._job = analysis_job
         self._markdown = markdown_content
         self._executor = ToolExecutor(session, analysis_job, markdown_content)
+        self._total_tokens = 0
+
+    # ── Public entry point ──────────────────────────────────────────────────────
 
     async def run(self) -> None:
-        """Execute the full agentic loop. Raises on unrecoverable error."""
-        messages: list[dict[str, Any]] = self._build_initial_messages()
-        total_tokens = 0
-        iteration = 0
-        analysis_complete = False
-
+        """Execute the full modular analysis. Raises on unrecoverable error."""
         logger.info(
-            "Agent loop starting: job=%s, article_chars=%d",
+            "Modular agent loop starting: job=%s, article_chars=%d, groups=%d",
             self._job.id,
             len(self._markdown),
+            len(ANALYSIS_GROUPS),
         )
 
-        while iteration < MAX_ITERATIONS and not analysis_complete:
-            iteration += 1
-            logger.info("Agent iteration %d/%d", iteration, MAX_ITERATIONS)
-
-            response: AIResponse = await self._provider.chat_with_tools(
-                messages=messages,
-                tools=ANALYSIS_TOOLS,
-                tool_choice="auto",
-            )
-
-            total_tokens += response.input_tokens + response.output_tokens
-            logger.info(
-                "AI response: finish_reason=%s, tool_calls=%d, tokens=%d (total=%d)",
-                response.finish_reason,
-                len(response.tool_calls),
-                response.input_tokens + response.output_tokens,
-                total_tokens,
-            )
-
-            if total_tokens > MAX_TOTAL_TOKENS:
-                raise RuntimeError(
-                    f"Token limit exceeded ({total_tokens} > {MAX_TOTAL_TOKENS}). "
-                    "Article may be too long for this model's context window."
+        # 1. Run each group, skipping any whose criteria are already done.
+        for group in ANALYSIS_GROUPS:
+            checked = await self._executor.checked_criterion_numbers()
+            pending = [n for n in group.criteria if n not in checked]
+            if not pending:
+                logger.info("Group '%s' already complete — skipping.", group.key)
+                continue
+            try:
+                await self._run_group(group, pending)
+            except Exception:
+                logger.exception(
+                    "Group '%s' failed; continuing with remaining groups.", group.key
                 )
 
-            # Append assistant turn to history
-            messages.append(self._build_assistant_message(response))
-
-            if not response.has_tool_calls:
-                # AI finished without calling complete_analysis — unusual
-                if response.finish_reason in ("stop", "end_turn"):
-                    logger.warning(
-                        "Agent stopped without calling complete_analysis (iteration %d). "
-                        "Checked criteria: %d/15",
-                        iteration,
-                        self._job.criteria_checked,
-                    )
-                    # If enough criteria are done, try to force completion
-                    if self._job.criteria_checked >= 14:
-                        await self._force_complete(messages)
-                    else:
-                        raise RuntimeError(
-                            "Agent stopped prematurely with only "
-                            f"{self._job.criteria_checked}/15 criteria evaluated."
-                        )
-                break
-
-            # Execute each tool call
-            tool_result_messages: list[dict[str, Any]] = []
-            for tool_call in response.tool_calls:
-                result_str = await self._executor.execute(
-                    tool_call.name, tool_call.arguments
-                )
-                tool_result_messages.append(
-                    self._build_tool_result_message(tool_call.id, tool_call.name, result_str)
-                )
-
-                if tool_call.name == "complete_analysis":
-                    result_data = json.loads(result_str)
-                    if result_data.get("status") == "analysis_complete":
-                        analysis_complete = True
-                        logger.info(
-                            "Analysis complete: score=%.1f, iterations=%d, tokens=%d",
-                            result_data.get("overall_score", 0),
-                            iteration,
-                            total_tokens,
-                        )
-
-            messages.extend(tool_result_messages)
-
-            if analysis_complete:
-                break
-
-        if not analysis_complete and iteration >= MAX_ITERATIONS:
-            raise RuntimeError(
-                f"Agent loop exceeded maximum iterations ({MAX_ITERATIONS}) "
-                "without completing the analysis."
+        # 2. Retry pass for any criteria left pending by a failed group.
+        checked = await self._executor.checked_criterion_numbers()
+        remaining = sorted(ALL_CRITERIA - checked)
+        if remaining:
+            logger.warning("Retrying %d pending criteria: %s", len(remaining), remaining)
+            cleanup = AnalysisGroup(
+                key="cleanup",
+                label="Cleanup pass for pending criteria",
+                criteria=tuple(remaining),
+                transversal=True,
             )
+            try:
+                await self._run_group(cleanup, remaining)
+            except Exception:
+                logger.exception("Cleanup pass failed for criteria %s", remaining)
 
-        logger.info("Agent loop finished in %d iterations", iteration)
+        # 3. Finalize: deterministic score + single summary call.
+        checked = await self._executor.checked_criterion_numbers()
+        if not checked:
+            raise RuntimeError("Analysis produced no criterion evaluations.")
 
-    # ── Message builders ──────────────────────────────────────────────────────
+        summary = await self._generate_summary()
+        result_str = await self._executor.finalize_analysis(summary, allow_partial=True)
+        result = json.loads(result_str)
+        if result.get("status") != "analysis_complete":
+            raise RuntimeError(f"Finalization failed: {result}")
 
-    def _build_initial_messages(self) -> list[dict[str, Any]]:
-        system_prompt = build_system_prompt(
+        logger.info(
+            "Modular analysis complete: score=%.1f, criteria=%d/15, tokens=%d",
+            result.get("overall_score", 0),
+            result.get("criteria_evaluated", 0),
+            self._total_tokens,
+        )
+
+    # ── Per-group loop ──────────────────────────────────────────────────────────
+
+    async def _run_group(self, group: AnalysisGroup, pending: list[int]) -> None:
+        """Run a short, isolated tool-calling loop for one group of criteria."""
+        logger.info("Running group '%s' for criteria %s", group.key, pending)
+
+        system_prompt = build_group_system_prompt(
+            pending,
             article_language="auto",
             rewrite_mode=self._job.rewrite_mode,
         )
-
-        # Truncate article if extremely long (>100k chars) to protect context
-        article_content = self._markdown
-        if len(article_content) > 100_000:
-            article_content = article_content[:100_000]
-            logger.warning(
-                "Article truncated to 100k chars for initial message. "
-                "Agent can retrieve sections with get_article_section()."
-            )
-
+        context = self._build_group_context(group)
         user_message = (
-            f"Please analyze the following academic article. "
-            f"Start by calling get_pending_criteria() to confirm your starting point, "
-            f"then evaluate all 15 criteria systematically.\n\n"
-            f"---\n\n{article_content}"
+            f"Evaluate criteria {pending} for the following article content. "
+            f"Mark each one with mark_criterion(). If a relevant section appears to be "
+            f"missing below, call get_article_section() to retrieve it.\n\n"
+            f"---\n\n{context}"
         )
-
-        return [
+        messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_message},
         ]
 
+        target = set(pending)
+        for iteration in range(1, MAX_GROUP_ITERATIONS + 1):
+            response = await self._provider.chat_with_tools(
+                messages=messages,
+                tools=GROUP_TOOLS,
+                tool_choice="auto",
+            )
+            self._account_tokens(response)
+
+            messages.append(self._build_assistant_message(response))
+
+            if not response.has_tool_calls:
+                logger.info(
+                    "Group '%s' stopped at iteration %d (no tool calls).",
+                    group.key, iteration,
+                )
+                break
+
+            for tool_call in response.tool_calls:
+                result_str = await self._executor.execute(
+                    tool_call.name, tool_call.arguments
+                )
+                messages.append(
+                    self._build_tool_result_message(
+                        tool_call.id, tool_call.name, result_str
+                    )
+                )
+
+            checked = await self._executor.checked_criterion_numbers()
+            if target.issubset(checked):
+                logger.info(
+                    "Group '%s' done in %d iterations.", group.key, iteration
+                )
+                break
+        else:
+            logger.warning(
+                "Group '%s' hit max iterations (%d) without finishing.",
+                group.key, MAX_GROUP_ITERATIONS,
+            )
+
+    # ── Context building ────────────────────────────────────────────────────────
+
+    def _build_group_context(self, group: AnalysisGroup) -> str:
+        """
+        Build the minimal article context a group needs.
+
+        Section-scoped groups get their matched sections; transversal groups
+        (and any group whose sections can't be located) get a compact outline.
+        """
+        if not group.transversal and group.keywords:
+            sections = gather_sections(
+                self._markdown,
+                list(group.keywords),
+                max_chars_per_section=_GROUP_SECTION_CHARS,
+                max_total_chars=_GROUP_TOTAL_CHARS,
+            )
+            if sections:
+                return sections
+            logger.info(
+                "Group '%s': no section matched keywords; falling back to outline.",
+                group.key,
+            )
+
+        outline = build_outline(self._markdown, max_total_chars=_OUTLINE_TOTAL_CHARS)
+        return (
+            "Structured outline of the full article (headings + opening of each section):\n\n"
+            f"{outline}"
+        )
+
+    # ── Final summary ───────────────────────────────────────────────────────────
+
+    async def _generate_summary(self) -> str:
+        """Generate the editorial summary from persisted findings in one call."""
+        digest = await self._build_findings_digest()
+        messages = [
+            {"role": "system", "content": build_summary_system_prompt("auto")},
+            {
+                "role": "user",
+                "content": (
+                    "Here are the per-criterion evaluation results. Write the final "
+                    "editorial summary (300-500 words).\n\n" + digest
+                ),
+            },
+        ]
+        try:
+            response = await self._provider.chat_with_tools(
+                messages=messages,
+                tools=GROUP_TOOLS,
+                tool_choice="none",
+            )
+            self._account_tokens(response)
+            if response.content and response.content.strip():
+                return response.content.strip()
+        except Exception:
+            logger.exception("Summary generation failed; using fallback summary.")
+
+        return self._fallback_summary_text()
+
+    async def _build_findings_digest(self) -> str:
+        result = await self._session.execute(
+            select(CriterionCheck)
+            .where(CriterionCheck.analysis_job_id == self._job.id)
+            .order_by(CriterionCheck.criterion_number)
+        )
+        checks = result.scalars().all()
+        lines: list[str] = []
+        for c in checks:
+            name = CRITERIA_BY_NUMBER.get(c.criterion_number, {}).get("name", c.criterion_name)
+            score = "N/A" if c.score is None else f"{c.score:.1f}/10"
+            findings = (c.findings or "")[:400]
+            suggestions = (c.suggestions or "")[:250]
+            block = (
+                f"Criterion {c.criterion_number} — {name}\n"
+                f"  Status: {c.status} | Score: {score}\n"
+                f"  Findings: {findings}"
+            )
+            if suggestions:
+                block += f"\n  Suggestions: {suggestions}"
+            lines.append(block)
+        return "\n\n".join(lines)
+
+    def _fallback_summary_text(self) -> str:
+        return (
+            "Automated editorial summary could not be generated by the model. "
+            "Please review the per-criterion findings for the detailed evaluation."
+        )
+
+    # ── Token accounting ────────────────────────────────────────────────────────
+
+    def _account_tokens(self, response: AIResponse) -> None:
+        self._total_tokens += response.input_tokens + response.output_tokens
+        if self._total_tokens > MAX_TOTAL_TOKENS:
+            raise RuntimeError(
+                f"Token limit exceeded ({self._total_tokens} > {MAX_TOTAL_TOKENS})."
+            )
+
+    # ── Message builders ────────────────────────────────────────────────────────
+
     @staticmethod
     def _build_assistant_message(response: AIResponse) -> dict[str, Any]:
-        """Build the assistant message to append to history."""
         if response.has_tool_calls:
-            # Include both text (if any) and tool calls
-            content: Any = []
-            if response.content:
-                content.append({"type": "text", "text": response.content})
-            for tc in response.tool_calls:
-                content.append({
-                    "type": "tool_use",
-                    "id": tc.id,
-                    "name": tc.name,
-                    "input": tc.arguments,
-                })
-            # For OpenAI-format providers, use the tool_calls field format
             return {
                 "role": "assistant",
                 "content": response.content or "",
@@ -218,25 +317,3 @@ class AgentLoop:
             "name": tool_name,
             "content": result,
         }
-
-    async def _force_complete(self, messages: list[dict[str, Any]]) -> None:
-        """
-        Nudge the agent to call complete_analysis() if it stopped early
-        but has evaluated enough criteria.
-        """
-        messages.append({
-            "role": "user",
-            "content": (
-                "You have evaluated most criteria. Please call get_pending_criteria() "
-                "to check remaining ones, evaluate any missing, then call complete_analysis()."
-            ),
-        })
-        response = await self._provider.chat_with_tools(
-            messages=messages,
-            tools=ANALYSIS_TOOLS,
-            tool_choice="required",
-        )
-        messages.append(self._build_assistant_message(response))
-        for tc in response.tool_calls:
-            result_str = await self._executor.execute(tc.name, tc.arguments)
-            messages.append(self._build_tool_result_message(tc.id, tc.name, result_str))

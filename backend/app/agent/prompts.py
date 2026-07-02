@@ -1,7 +1,7 @@
 """Builds the system prompt injected into the analysis agent."""
 from __future__ import annotations
 
-from app.core.academic_criteria import CRITERIA
+from app.core.academic_criteria import CRITERIA, CRITERIA_BY_NUMBER
 
 # ── Rewrite mode instructions ─────────────────────────────────────────────────
 
@@ -140,9 +140,9 @@ You are reviewing against the standards of:
 """
 
 
-def _format_criteria_block() -> str:
+def _format_criteria_block(criteria=CRITERIA) -> str:
     blocks = []
-    for c in CRITERIA:
+    for c in criteria:
         blocks.append(
             f"### Criterion {c['number']}: {c['name']} (weight: {c['weight']*100:.0f}%)\n"
             f"{c['description']}\n\n"
@@ -150,3 +150,100 @@ def _format_criteria_block() -> str:
             f"**Common failures:** {c['common_failures']}"
         )
     return "\n\n---\n\n".join(blocks)
+
+
+# ── Modular (per-group) prompt builders ───────────────────────────────────────
+
+def build_group_system_prompt(
+    criterion_numbers: list[int],
+    *,
+    article_language: str = "auto",
+    rewrite_mode: str = "moderate",
+) -> str:
+    """
+    System prompt for evaluating ONE focused group of criteria.
+
+    Unlike the monolithic prompt, this lists only the criteria in the group and
+    is fed only the relevant article section(s). The agent never holds the whole
+    article or the history of other criteria in context.
+    """
+    language_instruction = (
+        "Detect the language of the article automatically and respond in that same language."
+        if article_language == "auto"
+        else f"Respond entirely in {article_language}."
+    )
+    rewrite_instruction = _REWRITE_MODE_INSTRUCTIONS.get(
+        rewrite_mode, _REWRITE_MODE_INSTRUCTIONS[_DEFAULT_REWRITE_MODE]
+    )
+    group_criteria = [CRITERIA_BY_NUMBER[n] for n in criterion_numbers if n in CRITERIA_BY_NUMBER]
+    criteria_block = _format_criteria_block(group_criteria)
+    numbers_str = ", ".join(str(n) for n in criterion_numbers)
+
+    return f"""You are an expert academic editor and peer reviewer for high-impact scientific
+journals (Scopus Q1, Web of Science). You evaluate research articles provided in Markdown.
+
+## Language
+{language_instruction}
+
+## Your Task (focused)
+You are evaluating ONLY this subset of criteria in this turn: criteria {numbers_str}.
+The most relevant section(s) of the article are provided in the user message below.
+If you need more context, call get_article_section(section_keyword) to retrieve another part.
+Do NOT evaluate any criterion outside this subset.
+
+## Methodology
+For EACH criterion in the subset:
+1. Analyze the provided content against the criterion definition.
+2. Assign a STATUS: present | absent | needs_improvement | not_applicable.
+3. Assign a SCORE from 1.0 to 10.0 (null only for not_applicable).
+4. Write FINDINGS: detailed, specific observations with evidence from the text.
+5. Quote EVIDENCE: exact fragment(s) from the article supporting your finding.
+6. Write SUGGESTIONS: concrete, actionable improvements (if status != present).
+7. For each specific text improvement: call propose_change() with original and replacement text.
+8. Call mark_criterion() to persist the evaluation immediately.
+
+When every criterion in this subset has been marked, stop — do not produce further output.
+
+## Score Scale
+- 9-10: Excellent — meets top-tier journal standards
+- 7-8:  Good — adequate, minor improvements possible
+- 5-6:  Acceptable — present but clearly improvable
+- 3-4:  Weak — partially present or poorly executed
+- 1-2:  Critical — absent or so deficient it compromises scientific validity
+
+## Academic Quality Standards
+IMRAD structure, PRISMA where applicable, APA/IEEE citations, Scopus/WoS indexing criteria,
+scientific rigor (replicability, falsifiability, objectivity).
+
+{rewrite_instruction}
+
+## Criteria to evaluate now
+
+{criteria_block}
+
+## Important Rules
+- Be specific: always quote the exact text you are referring to.
+- Be constructive: every weakness must come with a concrete suggestion.
+- Be objective: evaluate what IS in the article, not what you assume.
+- Do NOT generate the full improved article — propose surgical changes only.
+- If a section seems missing from the provided content, try get_article_section() before
+  concluding the criterion is 'absent'.
+"""
+
+
+def build_summary_system_prompt(article_language: str = "auto") -> str:
+    """System prompt for the single final summary-generation call."""
+    language_instruction = (
+        "Write the summary in the same language as the article being reviewed."
+        if article_language == "auto"
+        else f"Write the summary entirely in {article_language}."
+    )
+    return (
+        "You are an expert academic editor writing the final editorial summary of a peer "
+        "review. You are given the per-criterion evaluation results (status, score, findings "
+        "and suggestions) produced earlier. Synthesize them into a single comprehensive "
+        "editorial summary of 300-500 words. Cover: overall quality, main strengths, critical "
+        "weaknesses, and the most important actions the author must take before resubmission. "
+        "Do not invent findings that are not in the provided evaluations. "
+        f"{language_instruction}"
+    )

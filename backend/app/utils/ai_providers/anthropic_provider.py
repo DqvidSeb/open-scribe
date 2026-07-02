@@ -115,7 +115,7 @@ class AnthropicProvider(BaseAIProvider):
                 ],
             }
 
-        # assistant messages with tool_calls
+        # assistant messages already expressed as Anthropic content blocks
         if role == "assistant" and isinstance(content, list):
             anthropic_content = []
             for block in content:
@@ -124,6 +124,26 @@ class AnthropicProvider(BaseAIProvider):
                         anthropic_content.append({"type": "text", "text": block["text"]})
                     elif block.get("type") == "tool_use":
                         anthropic_content.append(block)
+            return {"role": "assistant", "content": anthropic_content}
+
+        # assistant messages in OpenAI format (string content + tool_calls field)
+        if role == "assistant" and msg.get("tool_calls"):
+            anthropic_content = []
+            if isinstance(content, str) and content.strip():
+                anthropic_content.append({"type": "text", "text": content})
+            for tc in msg["tool_calls"]:
+                fn = tc.get("function", {})
+                raw_args = fn.get("arguments", "{}")
+                try:
+                    parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                except json.JSONDecodeError:
+                    parsed_args = {}
+                anthropic_content.append({
+                    "type": "tool_use",
+                    "id": tc.get("id", ""),
+                    "name": fn.get("name", ""),
+                    "input": parsed_args,
+                })
             return {"role": "assistant", "content": anthropic_content}
 
         return {"role": role, "content": content}

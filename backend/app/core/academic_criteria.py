@@ -49,7 +49,7 @@ CRITERIA: list[Criterion] = [
             "No evidence that the problem exists. "
             "Problem stated only implicitly, never directly."
         ),
-        "weight": 0.09,
+        "weight": 0.08,
     },
     {
         "number": 2,
@@ -93,7 +93,7 @@ CRITERIA: list[Criterion] = [
             "Vague verbs ('study', 'examine' without measurable outcome). "
             "Conclusions that address objectives not stated in the article."
         ),
-        "weight": 0.08,
+        "weight": 0.07,
     },
     {
         "number": 4,
@@ -139,7 +139,7 @@ CRITERIA: list[Criterion] = [
             "No connection between reviewed works and the current study. "
             "Missing important authors or canonical works in the field."
         ),
-        "weight": 0.09,
+        "weight": 0.08,
     },
     {
         "number": 6,
@@ -161,7 +161,7 @@ CRITERIA: list[Criterion] = [
             "Key concepts used in Results never defined. "
             "Framework misaligned with methodology (e.g., positivist framework + purely interpretive methods)."
         ),
-        "weight": 0.07,
+        "weight": 0.06,
     },
     {
         "number": 7,
@@ -185,7 +185,7 @@ CRITERIA: list[Criterion] = [
             "No acknowledgment of confounding variables. "
             "Causal model in diagram form but never explained in text."
         ),
-        "weight": 0.07,
+        "weight": 0.06,
     },
     {
         "number": 8,
@@ -210,7 +210,7 @@ CRITERIA: list[Criterion] = [
             "Analysis procedure so vague it's not replicable. "
             "Mismatch between stated approach (e.g., 'qualitative') and analysis performed."
         ),
-        "weight": 0.10,
+        "weight": 0.08,
     },
     {
         "number": 9,
@@ -234,7 +234,7 @@ CRITERIA: list[Criterion] = [
             "Results not organized around the stated objectives. "
             "Selective reporting (only significant results shown)."
         ),
-        "weight": 0.08,
+        "weight": 0.07,
     },
     {
         "number": 10,
@@ -258,7 +258,7 @@ CRITERIA: list[Criterion] = [
             "Implications stated as vague recommendations with no specificity. "
             "Discussion introduces new data not shown in Results."
         ),
-        "weight": 0.09,
+        "weight": 0.08,
     },
     {
         "number": 11,
@@ -282,7 +282,7 @@ CRITERIA: list[Criterion] = [
             "No future research suggestions. "
             "Article's contribution to the field never stated."
         ),
-        "weight": 0.08,
+        "weight": 0.07,
     },
     {
         "number": 12,

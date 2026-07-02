@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -16,6 +15,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.article_index import extract_section
 from app.core.academic_criteria import CRITERIA_BY_NUMBER, VALID_STATUSES
 from app.models.analysis_job import AnalysisJob
 from app.models.criterion_check import CriterionCheck
@@ -105,7 +105,7 @@ class ToolExecutor:
             })
 
         # Find the heading that matches the keyword and extract its section
-        section = self._extract_section(section_keyword)
+        section = extract_section(self._markdown, section_keyword)
         if section:
             return json.dumps({
                 "section": section_keyword,
@@ -258,7 +258,29 @@ class ToolExecutor:
         })
 
     async def _complete_analysis(self, summary: str) -> str:
-        # Verify all 15 criteria are checked
+        """Tool handler: requires all 15 criteria (legacy/monolithic path)."""
+        return await self.finalize_analysis(summary, allow_partial=False)
+
+    # ── Orchestration helpers (used by the modular AgentLoop) ──────────────────
+
+    async def checked_criterion_numbers(self) -> set[int]:
+        """Return the set of criterion numbers already persisted for this job."""
+        result = await self._session.execute(
+            select(CriterionCheck.criterion_number).where(
+                CriterionCheck.analysis_job_id == self._job.id
+            )
+        )
+        return {row[0] for row in result.fetchall()}
+
+    async def finalize_analysis(self, summary: str, *, allow_partial: bool = False) -> str:
+        """
+        Compute the weighted overall score and finalize the job.
+
+        With ``allow_partial=False`` (legacy tool path) all 15 criteria are
+        required. With ``allow_partial=True`` (modular orchestrator) the score
+        is computed over whatever criteria were successfully evaluated, so a
+        single failed group degrades gracefully instead of aborting everything.
+        """
         result = await self._session.execute(
             select(CriterionCheck).where(
                 CriterionCheck.analysis_job_id == self._job.id
@@ -266,8 +288,8 @@ class ToolExecutor:
         )
         checks = result.scalars().all()
 
-        if len(checks) < 15:
-            missing = sorted({1, *range(1, 16)} - {c.criterion_number for c in checks})
+        if not allow_partial and len(checks) < 15:
+            missing = sorted(set(range(1, 16)) - {c.criterion_number for c in checks})
             return json.dumps({
                 "error": (
                     f"Cannot complete analysis: {len(missing)} criteria still pending: {missing}. "
@@ -275,8 +297,12 @@ class ToolExecutor:
                 )
             })
 
-        # Compute weighted overall score (0-100 scale)
-        from app.core.academic_criteria import CRITERIA_BY_NUMBER
+        if not checks:
+            return json.dumps({
+                "error": "Cannot finalize: no criteria were evaluated."
+            })
+
+        # Compute weighted overall score (0-100 scale) over applicable criteria.
         weighted_sum = 0.0
         applicable_weight = 0.0
         for check in checks:
@@ -303,37 +329,6 @@ class ToolExecutor:
             "status": "analysis_complete",
             "overall_score": round(overall_score, 2),
             "criteria_evaluated": len(checks),
+            "partial": len(checks) < 15,
             "message": "Analysis finalized successfully.",
         })
-
-    # ── Private helpers ───────────────────────────────────────────────────────
-
-    def _extract_section(self, keyword: str) -> str | None:
-        """Extract a Markdown section matching the keyword in its heading."""
-        keyword_lower = keyword.lower()
-        lines = self._markdown.split("\n")
-        start_idx: int | None = None
-        start_level: int | None = None
-
-        for i, line in enumerate(lines):
-            heading_match = re.match(r"^(#{1,6})\s+(.+)", line)
-            if heading_match:
-                level = len(heading_match.group(1))
-                title = heading_match.group(2).lower()
-                if keyword_lower in title:
-                    start_idx = i
-                    start_level = level
-                    break
-
-        if start_idx is None:
-            return None
-
-        # Collect lines until the next heading of same or higher level
-        section_lines = [lines[start_idx]]
-        for line in lines[start_idx + 1:]:
-            heading_match = re.match(r"^(#{1,6})\s+", line)
-            if heading_match and len(heading_match.group(1)) <= start_level:  # type: ignore[operator]
-                break
-            section_lines.append(line)
-
-        return "\n".join(section_lines)
